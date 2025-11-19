@@ -1,0 +1,234 @@
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local UserInputService = game:GetService("UserInputService")
+
+local localPlayer = Players.LocalPlayer
+local playerGui = localPlayer:WaitForChild("PlayerGui")
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "TeleportButtonGui"
+screenGui.Parent = playerGui
+screenGui.ResetOnSpawn = false
+
+local teleportButton = Instance.new("TextButton")
+teleportButton.Name = "TeleportButton"
+teleportButton.Text = "Start Teleport"
+teleportButton.Size = UDim2.new(0, 120, 0, 50)
+teleportButton.Position = UDim2.new(1, -130, 0.5, -25)
+teleportButton.BackgroundColor3 = Color3.fromRGB(255, 50, 50)
+teleportButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+teleportButton.Font = Enum.Font.SourceSansBold
+teleportButton.TextSize = 18
+teleportButton.Parent = screenGui
+teleportButton.Active = false
+teleportButton.ZIndex = 10
+
+local isDragging = false
+local isPressing = false
+local dragStartPosition = Vector2.new()
+local buttonStartPosition = UDim2.new()
+local currentTouchId = nil
+local dragDelayTimer = nil
+
+local isTeleporting = false
+local function teleportPlayer()
+    if isDragging or isTeleporting then return end
+    isTeleporting = true
+    teleportButton.Active = false
+    teleportButton.Text = "Teleporting..."
+
+    local character = localPlayer.Character
+    if not character then 
+        isTeleporting = false 
+        teleportButton.Text = "Start Teleport" 
+        teleportButton.Active = true 
+        return 
+    end
+
+    local humanoidRootPart = character:FindFirstChild("HumanoidRootPart")
+    if not humanoidRootPart then 
+        isTeleporting = false 
+        teleportButton.Text = "Start Teleport" 
+        teleportButton.Active = true 
+        return 
+    end
+
+    local teleportPositions = {
+        Vector3.new(-56.89, 65.00, 1360.12),
+        Vector3.new(-53.90, 78.89, 2157.93),
+        Vector3.new(-58.65, 100.28, 3709.22),
+        Vector3.new(-56.65, 117.86, 4456.57),
+        Vector3.new(-50.48, 91.78, 5228.31),
+        Vector3.new(-49.86, 59.91, 5993.67),
+        Vector3.new(-52.43, 102.75, 6750.81),
+        Vector3.new(-55.07, 110.70, 7526.13),
+        Vector3.new(-55.94, 68.00, 8308.43),
+        Vector3.new(-48.08, -306.87, 9485.07)
+    }
+
+    for i, targetPos in ipairs(teleportPositions) do
+        local success = pcall(function()
+            local bodyPosition = Instance.new("BodyPosition")
+            bodyPosition.Name = "TempBodyPosition"
+            bodyPosition.Position = targetPos
+            bodyPosition.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+            bodyPosition.D = 500
+            bodyPosition.P = 10000
+            bodyPosition.Parent = humanoidRootPart
+
+            local bodyGyro = Instance.new("BodyGyro")
+            bodyGyro.Name = "TempBodyGyro"
+            bodyGyro.CFrame = CFrame.new(humanoidRootPart.Position, targetPos)
+            bodyGyro.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
+            bodyGyro.D = 500
+            bodyGyro.P = 10000
+            bodyGyro.Parent = humanoidRootPart
+
+            task.wait(1)
+
+            bodyPosition:Destroy()
+            bodyGyro:Destroy()
+        end)
+
+        if not success then break end
+    end
+
+    pcall(function()
+        local targetScreenGui = playerGui:FindFirstChild("ScreenGui", true)
+        if targetScreenGui then
+            local resetProperty = targetScreenGui:FindFirstChild("重生不重置")
+            if resetProperty then 
+                resetProperty.Value = true 
+            end
+        end
+    end)
+
+    isTeleporting = false
+    teleportButton.Text = "Start Teleport"
+    teleportButton.Active = true
+end
+
+local function getButtonAbsoluteBounds()
+    local pos = teleportButton.AbsolutePosition
+    local size = teleportButton.AbsoluteSize
+    return pos, pos + size
+end
+
+local function startDragging(inputPosition)
+    isDragging = true
+    dragStartPosition = inputPosition
+    buttonStartPosition = teleportButton.Position
+    teleportButton.Text = "Dragging..."
+end
+
+local function endDragging()
+    isDragging = false
+    isPressing = false
+    currentTouchId = nil
+    teleportButton.Text = "Start Teleport"
+    if dragDelayTimer then
+        task.cancel(dragDelayTimer)
+        dragDelayTimer = nil
+    end
+end
+
+local function updateButtonPosition(inputPosition)
+    if not isDragging then return end
+    local delta = Vector2.new(inputPosition.X, inputPosition.Y) - dragStartPosition
+    local newPosition = UDim2.new(
+        buttonStartPosition.X.Scale, buttonStartPosition.X.Offset + delta.X,
+        buttonStartPosition.Y.Scale, buttonStartPosition.Y.Offset + delta.Y
+    )
+
+    local screenSize = screenGui.AbsoluteSize
+    local buttonSize = teleportButton.AbsoluteSize
+    local maxXOffset = screenSize.X - buttonSize.X
+    local maxYOffset = screenSize.Y - buttonSize.Y
+
+    newPosition = UDim2.new(
+        0, math.clamp(newPosition.X.Offset, 0, maxXOffset),
+        0, math.clamp(newPosition.Y.Offset, 0, maxYOffset)
+    )
+
+    teleportButton.Position = newPosition
+end
+
+local function handleTouchEnd(touchId)
+    if touchId ~= currentTouchId then return end
+    if isDragging then
+        endDragging()
+    elseif isPressing then
+        local success, touchPos = pcall(function() return UserInputService:GetTouchByID(touchId).Position end)
+        if success then
+            local buttonMin, buttonMax = getButtonAbsoluteBounds()
+            if touchPos.X >= buttonMin.X and touchPos.X <= buttonMax.X and touchPos.Y >= buttonMin.Y and touchPos.Y <= buttonMax.Y then
+                teleportPlayer()
+            end
+        end
+    end
+    isPressing = false
+    currentTouchId = nil
+    if dragDelayTimer then
+        task.cancel(dragDelayTimer)
+        dragDelayTimer = nil
+    end
+end
+
+teleportButton.MouseButton1Down:Connect(function(x, y)
+    isPressing = true
+    local pressPosition = Vector2.new(x, y)
+    dragDelayTimer = task.delay(1, function()
+        if isPressing then
+            startDragging(pressPosition)
+        end
+    end)
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        if isDragging then
+            endDragging()
+        elseif isPressing then
+            teleportPlayer()
+        end
+        isPressing = false
+        if dragDelayTimer then
+            task.cancel(dragDelayTimer)
+            dragDelayTimer = nil
+        end
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement then
+        updateButtonPosition(Vector2.new(input.Position.X, input.Position.Y))
+    end
+end)
+
+UserInputService.TouchStarted:Connect(function(touch)
+    if currentTouchId then return end
+    local touchPos = touch.Position
+    local buttonMin, buttonMax = getButtonAbsoluteBounds()
+
+    if touchPos.X >= buttonMin.X and touchPos.X <= buttonMax.X and touchPos.Y >= buttonMin.Y and touchPos.Y <= buttonMax.Y then
+        currentTouchId = touch.Id
+        isPressing = true
+        dragDelayTimer = task.delay(1, function()
+            if isPressing and currentTouchId == touch.Id then
+                startDragging(touchPos)
+            end
+        end)
+    end
+end)
+
+UserInputService.TouchMoved:Connect(function(touch)
+    if touch.Id ~= currentTouchId then return end
+    updateButtonPosition(touch.Position)
+end)
+
+UserInputService.TouchEnded:Connect(function(touch)
+    handleTouchEnd(touch.Id)
+end)
+
+task.wait(1)
+teleportButton.Active = true
